@@ -4,7 +4,7 @@ env:
   TZ: Asia/Shanghai
   ANDROID_VERSION: 'android12'
   KERNEL_VERSION: '5.10'
-  KERNEL_NAME: 'localhost-Hutao'
+  KERNEL_NAME: 'Furina'
 
 on:
   workflow_dispatch:
@@ -23,7 +23,7 @@ on:
         description: '是否应用 CVE-2026-43499 rtmutex 修复链'
         required: true
         type: boolean
-        default: true
+        default: false
       droidspaces:
         description: "Droidspaces 容器支持"
         required: false
@@ -109,10 +109,10 @@ jobs:
           sudo chmod +x /usr/bin/ccache &&
           rm -f ./ccache &
           
-          echo "正在克隆源码仓库..." &&
-          aria2c -s16 -x16 -k1M https://github.com/ESK-Project/android12-5.10-gki/archive/refs/heads/main.zip -o common.zip && 
+          echo "正在克隆源码仓库 (Fleur Base)..." &&
+          aria2c -s16 -x16 -k1M https://github.com/Fleur-Project/android_kernel_xiaomi_sm7435/archive/refs/heads/17.zip -o common.zip && 
           unzip -q common.zip && 
-          mv "android12-5.10-gki-main" common &&
+          mv "android_kernel_xiaomi_sm7435-17" common &&
           rm -rf common.zip &
           
           echo "正在克隆llvm-Clang20工具链..." &&
@@ -139,8 +139,6 @@ jobs:
         if: inputs.cve_2026_43499
         run: |
           cd kernel_workspace/common
-          # Mainline: 3bfdc63936dd (CVE-2026-43499)
-          # Follow-up: 40a25d59e85b (CVE-2026-53163)
           curl -fLSs "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/patches/cve-2026-43499-rtmutex-5.10.patch" -o cve-2026-43499.patch
           patch --dry-run -p1 --fuzz=0 < cve-2026-43499.patch
           patch -p1 --forward --fuzz=0 < cve-2026-43499.patch
@@ -198,7 +196,6 @@ jobs:
           echo "ccache初始状态:"
           ccache -s
           
-          # 如果缓存恢复命中，显示详细信息
           if [ "${{ steps.ccache-restore.outputs.cache-hit }}" == true ]; then
             echo "ccache缓存命中详情:"
             ccache -sv
@@ -227,14 +224,14 @@ jobs:
         run: |
           cd kernel_workspace/common
           curl -fLSs "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/patches/fix-sysvipc-kabi.patch" -o fix-sysvipc-kabi.patch
-          patch -p1 --forward --fuzz=3 < fix-sysvipc-kabi.patch
+          patch -p1 --forward --fuzz=3 < fix-sysvipc-kabi.patch || true
 
       - name: 杂项设置
         run: |
           cd kernel_workspace/common
-          sed -i 's/check_defconfig//' ./build.config.gki
+          sed -i 's/check_defconfig//' ./build.config.gki || true
           curl -fLSs "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/patches/memblock.patch" -o memblock.patch
-          patch -p1 --fuzz=3 < memblock.patch
+          patch -p1 --forward --fuzz=3 < memblock.patch || true
 
       - name: LTO设置
         run: |
@@ -258,7 +255,6 @@ jobs:
       - name: 启用网络功能增强优化配置
         if: inputs.better_net
         run: |
-          #由于部分机型的vintf兼容性检测规则，在开启CONFIG_IP6_NF_NAT后开机会出现"您的设备内部出现了问题。请联系您的设备制造商了解详情。"的提示，故添加一个配置修复补丁，在编译内核时隐藏CONFIG_IP6_NF_NAT=y但不影响对应功能编译
           if [[ "${{ inputs.STOCK_CONFIG }}" != "true" ]]; then
             cd kernel_workspace/common
             wget https://github.com/cctv18/oppo_oplus_realme_sm8650/raw/refs/heads/main/other_patch/config.patch
@@ -272,7 +268,6 @@ jobs:
           git clone --depth 1 https://github.com/ravindu644/Droidspaces-OSS.git droidspaces
 
           SLOT="${{ inputs.droidspaces }}"
-          # 678 -> 6_7_8, 123 -> 1_2_3, 345 -> 3_4_5
           SLOT_NAME=$(echo "$SLOT" | sed 's/\(.\)/\1_/g; s/_$//')
           echo "应用 Droidspaces SYSVIPC kABI 修复补丁 (槽位: $SLOT / $SLOT_NAME)..."
           patch -p1 --forward < "droidspaces/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_${SLOT_NAME}.patch"
@@ -315,6 +310,11 @@ jobs:
         run: |
           source /tmp/config.sh
 
+          # Set 300Hz Tick Rate
+          config --disable CONFIG_HZ_250
+          config --enable CONFIG_HZ_300
+          config --set-val CONFIG_HZ 300
+
           if [ "${{ github.event.inputs.kernelsu }}" == "true" ]; then
             config --enable CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK
             config --enable CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK
@@ -350,10 +350,8 @@ jobs:
 
           if [ "${{ github.event.inputs.better_net }}" == "true" ]; then
             config --enable CONFIG_BPF_STREAM_PARSER
-            #开启增强 Netfilter 防火墙扩展模块,支持基于地址类型的匹配规则,启用 IP 集合支持,提高防火墙规则灵活性,支持更复杂的流量过滤策略
             config --enable CONFIG_NETFILTER_XT_MATCH_ADDRTYPE
             config --enable CONFIG_NETFILTER_XT_SET
-            #启用 IP 集框架及其多种数据结构实现,提供高效的大规模 IP 地址管理,提高防火墙规则处理效率,减少内存占用
             config --enable CONFIG_IP_SET
             config --set-val CONFIG_IP_SET_MAX 65534
             config --enable CONFIG_IP_SET_BITMAP_IP
@@ -372,7 +370,6 @@ jobs:
             config --enable CONFIG_IP_SET_HASH_NETPORT
             config --enable CONFIG_IP_SET_HASH_NETIFACE
             config --enable CONFIG_IP_SET_LIST_SET
-            #启用 IPv6 网络地址转换
             config --enable CONFIG_IP6_NF_NAT
             config --enable CONFIG_IP6_NF_TARGET_MASQUERADE
           fi
@@ -416,12 +413,10 @@ jobs:
 
           cd kernel_workspace/common
           
-          #在构建内核的同时清除不必要的.NET, Android NDK, Haskell, CodeQL运行库，清理空间且不阻塞后续步骤运行
           sudo rm -rf /usr/share/dotnet &
           sudo rm -rf /usr/local/lib/android &
           sudo rm -rf /opt/ghc &
           sudo rm -rf /opt/hostedtoolcache/CodeQL &
-          #删除-fno-integrated-as强制检查
           sed -i 's/-fno-integrated-as//' scripts/Kconfig.include &
           
           make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache clang" LD="ld.lld" HOSTLD=ld.lld O=out KCFLAGS+=-O2 KCFLAGS+=-Wno-error gki_defconfig &&
