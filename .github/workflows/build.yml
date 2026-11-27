@@ -40,7 +40,7 @@ on:
         type: boolean
         default: false
       kernelsu:
-        description: '是否开启内建kernelsu(resukisu)'
+        description: '是否开启内建kernelsunext'
         required: true
         type: boolean
         default: true
@@ -92,7 +92,6 @@ jobs:
           mkdir -p kernel_workspace
           cd kernel_workspace
           
-          # 安装配置环境依赖
           sudo apt-mark hold firefox &&
           sudo apt-mark hold libc-bin &&
           sudo apt purge man-db &&
@@ -103,16 +102,15 @@ jobs:
             python-is-python3 bc libssl-dev libelf-dev \
             bc aria2 zip unzip binutils-aarch64-linux-gnu &
           
-          #使用最新版ccache-ECS（特化优化内核编译缓存，大幅提升二次不同配置编译速度）
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/lib/ccache-x86-64 -O ccache &&
           sudo cp -f ./ccache /usr/bin/ccache &&
           sudo chmod +x /usr/bin/ccache &&
           rm -f ./ccache &
           
-          echo "正在克隆源码仓库 (Fleur Base)..." &&
-          aria2c -s16 -x16 -k1M https://github.com/Fleur-Project/android_kernel_xiaomi_sm7435/archive/refs/heads/17.zip -o common.zip && 
+          echo "正在克隆源码仓库 (FleurX GKI Base)..." &&
+          aria2c -s16 -x16 -k1M https://github.com/zylhdrXP/android_kernel_common-5.10/archive/refs/heads/android12-5.10.zip -o common.zip && 
           unzip -q common.zip && 
-          mv "android_kernel_xiaomi_sm7435-17" common &&
+          mv "android_kernel_common-5.10-android12-5.10" common &&
           rm -rf common.zip &
           
           echo "正在克隆llvm-Clang20工具链..." &&
@@ -165,7 +163,6 @@ jobs:
           restore-keys: |
             ccache-esk-${{ env.KERNEL_VERSION }}
 
-
       - name: 清除旧 ccache 缓存
         if: inputs.ccache_update
         env:
@@ -209,15 +206,19 @@ jobs:
           curl -fLSs "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/patches/stock_config.patch" -o stock_config.patch
           patch -p1 --fuzz=3 < stock_config.patch
 
-
       - name: 添加kernelsu
         if: inputs.kernelsu
         run: |
           cd kernel_workspace/common
-          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
-          curl -fLSs "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/patches/5.10-scope-min-manual-hook.patch" -o kernelsu.patch
-
-          patch -p1 --forward --fuzz=3 < kernelsu.patch
+          for KSU_PATH in drivers/staging/kernelsu drivers/kernelsu KernelSU KernelSU-Next; do
+            if [[ -d "$KSU_PATH" ]]; then
+              KSU_DIR=$(dirname "$KSU_PATH")
+              [[ -f "$KSU_DIR/Kconfig" ]] && sed -i '/kernelsu/d' "$KSU_DIR/Kconfig"
+              [[ -f "$KSU_DIR/Makefile" ]] && sed -i '/kernelsu/d' "$KSU_DIR/Makefile"
+              rm -rf "$KSU_PATH"
+            fi
+          done
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
 
       - name: 补全unshare支持
         if: inputs.unshare
@@ -272,22 +273,17 @@ jobs:
           echo "应用 Droidspaces SYSVIPC kABI 修复补丁 (槽位: $SLOT / $SLOT_NAME)..."
           patch -p1 --forward < "droidspaces/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_${SLOT_NAME}.patch"
 
-        
           echo "应用 Droidspaces POSIX_MQUEUE kABI 修复补丁 (5.10)..."
           patch -p1 --forward < "droidspaces/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/002.5.10_or_lower_use_android_abi_padding_for_posix_mqueue.patch"
-          echo "添加 Droidspaces 内核配置..."
-
           echo "Droidspaces 集成完成"
 
       - name: 集成ntsync支持
         if: inputs.droidspaces && inputs.ntsync
         run: |
           cd kernel_workspace/common
-
           echo "应用 ntsync 补丁"
           curl -fLSs "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/patches/ntsync.patch" -o ntsync.patch
           patch -p1 --forward < ntsync.patch
-
 
       - name: 启用内核级基带保护
         if: inputs.baseband_guard
@@ -310,16 +306,13 @@ jobs:
         run: |
           source /tmp/config.sh
 
-          # Set 300Hz Tick Rate
           config --disable CONFIG_HZ_250
           config --enable CONFIG_HZ_300
           config --set-val CONFIG_HZ 300
 
           if [ "${{ github.event.inputs.kernelsu }}" == "true" ]; then
-            config --enable CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK
-            config --enable CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK
-            config --enable CONFIG_KSU_MANUAL_HOOK
             config --enable CONFIG_KSU
+            config --enable CONFIG_KPROBES
           fi
 
           if [ "${{ github.event.inputs.baseband_guard }}" == "true" ]; then
